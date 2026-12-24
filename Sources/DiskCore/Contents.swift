@@ -204,7 +204,7 @@ enum Contents {
                 guard let n = g.tree.locked({ g.node.dirs.first }) else { return nil }
                 let nm = Folder(tree: g.tree, node: n, path: g.path + "/node_modules")
                 guard let have = npmRecord(nm.path + "/.package-lock.json") else { return "node_modules without npm’s record" }
-                return npmStranger(nm, have: have, key: "node_modules") ?? nodeEdited(nm, record: nm.path + "/.package-lock.json") ?? nodeToolFile(nm)
+                return npmStranger(nm, have: have, key: "node_modules") ?? nodeToolFile(nm)
             }
         case "Library/Caches/pip": return paths(f, /(?:http|http-v2)\/(?:[0-9a-f]\/)+[0-9a-f]+(?:\.body)?|selfcheck\/[0-9a-f]+|wheels\/(?:[0-9a-f]+\/)+(?:origin\.json|[\w.+\-]+\.whl)|CACHEDIR\.TAG/)
         case "Library/Caches/Homebrew":
@@ -218,7 +218,7 @@ enum Contents {
                 ?? inEach(f) { g in g.name == ".links" ? paths(g, /[0-9a-f]{40}/) : after("INSTALLATION_COMPLETE", g) }
         case "Library/Caches/node-gyp": return top(f) { n, d in d && matches(n, /\d+\.\d+\.\d+[\w.\-]*/) } ?? inEach(f) { after("installVersion", $0) }
         case ".cargo/registry/cache": return paths(f, /index\.crates\.io-[0-9a-f]{16}\/[^\/]+\.crate/)
-        case ".cargo/registry/src": return top(f) { n, d in d && matches(n, /index\.crates\.io-[0-9a-f]{16}/) } ?? inEach(f) { r in top(r) { _, d in d } ?? inEach(r) { after(".cargo-ok", $0) } }
+        case ".cargo/registry/src": return top(f) { n, d in d && matches(n, /index\.crates\.io-[0-9a-f]{16}/) } ?? inEach(f) { r in top(r) { _, d in d } } ?? crateDifference(f)
         case "Library/Caches/Google/Chrome":
             return paths(f, /(?:Default|Profile \d+|Guest Profile|System Profile)\/(?:Storage\/ext\/\w+\/\w+\/)?(?:Cache|Code Cache)\/(?:\w+\/)?(?:index|index-dir\/(?:the-real-index|temp-index)|[0-9a-f]{16}_[0-9s]|data_\d|f_[0-9a-f]{6}|No_Vary_Search\/(?:journal\.baj|snapshot\.baf)|journal\.baj|snapshot\.baf)/)
         default: return "contents that diskSpacer has no list for"

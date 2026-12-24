@@ -2,7 +2,7 @@
 
 A native macOS app that maps what fills a folder and points out what you can clear and get back later.
 
-It runs entirely on your Mac. The only network use is what you ask for: checking a Python requirements file against the package index, or fetching from your own git remote when you trim a repository.
+It runs entirely on your Mac. The only network use is what you ask for: downloading published npm packages to compare your copies with, checking a Python requirements file against the package index, or fetching from your own git remote when you trim a repository.
 
 ## What it does
 
@@ -18,7 +18,7 @@ An item is offered as safe only if all of its checks pass. Some examples:
 
 | Item | Has to be true |
 |---|---|
-| `node_modules` | npm's or pnpm's record matches the lockfile, version by version, every package comes from a public registry or GitHub, nothing else sits in the folder, and no file was changed, added or moved in after the install |
+| `node_modules` (npm) | npm's record matches the lockfile, version by version, nothing else sits in the folder, and every file is identical to the published package. If npm no longer keeps the originals, **Compare With Originals** downloads them |
 | Python environment | A requirements or lock file pins every installed package at its installed version, every file belongs to a package, and every file still has the checksum it was installed with |
 | Rust `target` | Only cargo's profile folders are offered, every file in them follows cargo's naming, and the source code is there. Everything else in `target` stays |
 | Download caches (npm, npx, pip, Homebrew, pnpm, Playwright, node-gyp, cargo, Chrome) and Xcode's shared module caches | Every file follows the tool's own naming, or is unchanged since the download finished |
@@ -26,7 +26,7 @@ An item is offered as safe only if all of its checks pass. Some examples:
 
 The lists say what is allowed, not what looks wrong. Anything diskSpacer does not recognise moves the item to *Your call*.
 
-Two limits to know about. A change made to a Node package within a minute of its download can be missed if you install something else afterwards, and so can a whole package folder that you replaced with your own copy. A requirements file you wrote yourself is not checked online, so diskSpacer cannot know whether a package has been withdrawn since.
+One limit to know about. A requirements file you wrote yourself is not checked online, so diskSpacer cannot know whether a package has been withdrawn since.
 
 Some things are always *Your call*, because they can hold copies of any kind of file and no check can tell those from your own: Swift, Xcode and web build folders, video previews, simulator data, and caches of tools not listed above. They are usually fine to remove. Look inside first.
 

@@ -70,6 +70,11 @@ struct TierBlock: View {
                 if tier == .safe, !pickable.isEmpty {
                     Button(all ? "Choose None" : "Choose All") { if all { model.picked.subtract(pickable) } else { model.picked.formUnion(pickable) }; model.updatePicked() }
                 }
+                let open = items.filter { !$0.missingOriginals.isEmpty }
+                if tier == .review, !open.isEmpty {
+                    Button(model.comparing.isEmpty ? "Compare \(plural(open.count, "Folder")) With Originals" : "Comparing \(model.compared) of \(model.toCompare)…") { model.compareOriginals(open) }
+                        .disabled(!model.comparing.isEmpty).help("Downloads the published packages from the npm registry and compares every file. Folders that match move to “Safe to remove”.")
+                }
             }.padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 4)
             ForEach(Category.allCases, id: \.self) { c in
                 let group = items.filter { $0.category == c }
@@ -158,6 +163,13 @@ struct Detail: View {
                             Button { model.writeRequirements(s) } label: { HStack { if model.writingRequirements == s.id { ProgressView().controlSize(.small) }; Text(model.writingRequirements == s.id ? "Checking versions…" : "Create requirements.txt") }.frame(maxWidth: .infinity) }
                                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.writingRequirements != nil)
                             Text("Writes the exact installed versions into the project and asks the Python package index whether each can still be downloaded. An existing file is never overwritten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if !s.missingOriginals.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Button { model.compareOriginals([s]) } label: { HStack { if model.comparing.contains(s.id) { ProgressView().controlSize(.small) }; Text(model.comparing.contains(s.id) ? "Comparing \(model.compared) of \(model.toCompare)…" : "Compare With Originals") }.frame(maxWidth: .infinity) }
+                                .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.comparing.isEmpty)
+                            Text("Downloads \(plural(s.missingOriginals.count, "published package")) from the npm registry and compares every file. Nothing in your folder is changed.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     if s.action != .trash {

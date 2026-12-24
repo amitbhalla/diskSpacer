@@ -150,18 +150,34 @@ public final class Rules: @unchecked Sendable {
             checks += lockChecks(lock.path, tool: lock.tool, f)
         } else { checks.append(.caution("No lockfile, so a reinstall may bring newer versions.")) }
         let record = (lock.map { FS.parent($0.path) } ?? project) + "/node_modules/"
-        if let marker = [".package-lock.json", ".modules.yaml", ".yarn-integrity"].map({ record + $0 }).first(where: FS.isFile) {
-            if let e = Contents.nodeEdited(f, record: marker) { checks.append(.caution("“\(e)” was changed or added after the install. It may be yours.")) }
-            else { checks.append(.pass("No file was changed, added or moved in after the install")) }
-        } else { checks.append(.caution("There is no record of when these packages were installed.")) }
+        if tool == "pnpm" {
+            if FS.isFile(record + ".modules.yaml"), let e = Contents.nodeEdited(f, record: record + ".modules.yaml") { checks.append(.caution("“\(e)” was changed or added after the install. It may be yours.")) }
+            checks.append(.caution("diskSpacer cannot compare pnpm packages with their originals yet."))
+        }
         if let x = Contents.nodeToolFile(f) { checks.append(.caution("“\(x)” is not something a build tool writes there. It may be yours.")) }
         if tool == "pnpm", let x = pnpmStranger(f) { checks.append(.caution("“\(x)” was not put there by pnpm. It may be yours.")) }
         if let r = nestedRepo(f) { checks.append(.caution("Contains a git repository: \(r.dropFirst(f.path.count + 1))")) }
+        // The proof: every file is the same as in the published package. Dates can mislead, contents cannot.
+        var missing: [Original] = []
+        if tool == "npm", let lock, checks.allSatisfy({ $0.state == .pass }), let have = Contents.npmRecord(record + ".package-lock.json") {
+            let root = FS.parent(lock.path)
+            let p = Contents.npmProof(f, have: have, key: f.path == root + "/node_modules" ? "node_modules" : String(f.path.dropFirst(root.count + 1)), home: home)
+            missing = p.missing
+            checks.append(Self.verdict(p))
+        }
         let cmd = tool == "npm" ? (lock == nil ? "npm install" : "npm ci") : "\(tool) install"
         var s = make(f, rule: "node", .packages, tier: .safe, what: "Packages downloaded for “\(FS.name(project))”.",
                      restore: "Run this in the project folder. Needs internet.", command: "cd \(quote(lock.map { FS.parent($0.path) } ?? project)) && \(cmd)", checks: checks)
         s.lastUsed = projectActivity(f)
+        s.missingOriginals = missing
         return s
+    }
+
+    static func verdict(_ p: Contents.Proof) -> Check {
+        if let u = p.unknown { return .caution("There is no checksum for \(u), so it cannot be compared with its original.") }
+        if !p.missing.isEmpty { return .caution("\(p.missing.count) of \(p.packages) packages have not been compared with their originals yet, because npm no longer keeps a copy.") }
+        if let d = p.different { return .caution("“\(d)” is not in the published package, or differs from it. It may be yours.") }
+        return .pass(p.packages == 0 ? "It holds no packages of its own" : "Every file is identical to the published package (\(Fmt.count(p.packages)) compared)")
     }
 
     private func lockChecks(_ lock: String, tool: String, _ f: Folder) -> [Check] {
@@ -567,7 +583,21 @@ public final class Rules: @unchecked Sendable {
         if h.id == "home.derived" { checks += derived(f) }
         else if h.tier == .safe, let x = Contents.homeCache(String(f.path.dropFirst(home.count + 1)), f) { checks.append(.caution("Contains “\(x)”, which the tool did not create. It may be yours.")) }
         else if h.tier == .safe { checks.append(.pass("Every file in it follows the tool’s own naming")) }
-        return make(f, rule: h.id, h.category, title: h.title, tier: h.tier, what: h.what, restore: h.restore, command: h.command, checks: checks)
+        var missing: [Original] = []
+        if f.path == home + "/.npm/_npx", checks.allSatisfy({ $0.state == .pass }) {
+            var all = Contents.Proof()
+            for d in f.tree.locked({ f.node.dirs }) {
+                let p = f.path + "/" + d.name + "/node_modules"
+                guard let n = f.tree.locked({ d.dirs.first { $0.name == "node_modules" } }), let have = Contents.npmRecord(p + "/.package-lock.json") else { continue }
+                let one = Contents.npmProof(Folder(tree: f.tree, node: n, path: p), have: have, key: "node_modules", home: home)
+                all.packages += one.packages; all.missing += one.missing; all.unknown = all.unknown ?? one.unknown; all.different = all.different ?? one.different
+            }
+            missing = all.missing
+            checks.append(Self.verdict(all))
+        }
+        var s = make(f, rule: h.id, h.category, title: h.title, tier: h.tier, what: h.what, restore: h.restore, command: h.command, checks: checks)
+        s.missingOriginals = missing
+        return s
     }
 
     private func derived(_ f: Folder) -> [Check] {

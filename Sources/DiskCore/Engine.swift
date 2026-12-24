@@ -100,10 +100,17 @@ public final class ScanSession: @unchecked Sendable {
     }
 
     /// Judges one place again, e.g. after a requirements file was written.
-    public func reevaluate(_ path: String) -> Suggestion? {
-        guard let node = tree.locked({ tree.node(at: path) }) else { return nil }
+    public func reevaluate(_ path: String) -> Suggestion? { reevaluate([path]).first }
+
+    @discardableResult
+    public func reevaluate(_ paths: [String]) -> [Suggestion] {
         let rules = Rules(home: home)
         lock.withLock { rulesReady = rules }
+        return paths.compactMap { again($0, rules) }
+    }
+
+    private func again(_ path: String, _ rules: Rules) -> Suggestion? {
+        guard let node = tree.locked({ tree.node(at: path) }) else { return nil }
         guard let s = rules.evaluate(tree: tree, node: node, path: path) else { lock.withLock { found[path] = nil; version += 1 }; return nil }
         add(s, rules)
         return s

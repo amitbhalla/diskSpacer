@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import diskSpacer
 @testable import DiskCore
 
@@ -51,5 +52,20 @@ import XCTest
         m.askToRemove(paths: [box + "/a/old"]); let r = try XCTUnwrap(m.removal); try await wait("check") { r.phase == .ready }
         try FileManager.default.moveItem(atPath: box + "/a/old", toPath: box + "/a/kept"); try put("a/old/new-work.txt", "mine"); r.acknowledged = true
         m.runRemoval(r); try await wait("run") { r.phase == .finished }; print("SKIP \(r.items[0].status)"); XCTAssertTrue(FS.exists(box + "/a/old/new-work.txt")); XCTAssertTrue(r.removed.isEmpty)
+    }
+    /// Draws the clean-up screen and the removal sheet in memory. VALIDATOR_PNG=<folder> also saves the pictures.
+    func testR5CompareButtonAndSheetAreDrawn() async throws {
+        let e = "\"node_modules/left\":{\"version\":\"1.0.0\",\"resolved\":\"https://registry.npmjs.org/left/-/left-1.0.0.tgz\",\"integrity\":\"sha512-\(Data(repeating: 9, count: 64).base64EncodedString())\"}"
+        try put("web/package.json", #"{"name":"web","dependencies":{"left":"1.0.0"}}"#); try put("web/package-lock.json", "{\"packages\":{\"\":{\"dependencies\":{\"left\":\"1.0.0\"}},\(e)}}")
+        try put("web/node_modules/left/index.js", size: 3_000_000); try put("web/node_modules/.package-lock.json", "{\"packages\":{\(e)}}"); try put("rs/target/release/.env", "SECRET=1")
+        let (m, c) = try await cargo(), s = try XCTUnwrap(m.suggestions.first { $0.rule == "node" }); XCTAssertEqual(s.missingOriginals.count, 1); m.screen = .cleanup; m.focused = s.id
+        func save(_ v: some View, _ w: CGFloat, _ h: CGFloat, _ n: String) throws {
+            let host = NSHostingView(rootView: v.environment(m).environment(\.colorScheme, .light).background(.white)); host.frame = CGRect(x: 0, y: 0, width: w, height: h); host.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: rep)
+            if let d = ProcessInfo.processInfo.environment["VALIDATOR_PNG"] { try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: d + "/" + n)) }
+        }
+        try save(CleanupView(), 1200, 800, "cleanup.png")
+        m.compareOriginals([s]); XCTAssertEqual(m.comparing, [s.id]); try await wait("compare") { m.notice != nil }; print("NOTICE \(m.notice!.title): \(m.notice!.text)"); XCTAssertTrue(m.comparing.isEmpty)
+        let r = try await ready(m, c); try save(RemovalSheet(removal: r), 620, 520, "sheet.png")
     }
 }

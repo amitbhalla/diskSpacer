@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import DiskCore
 
 /// Everything here works on throwaway folders. Items that reach the real Trash are erased again by the test that put them there.
@@ -142,8 +143,37 @@ final class DiskCoreTests: XCTestCase {
         try put("web/node_modules/left/package.json", #"{"name":"left","version":"1.0.0"}"#)
         try put("web/node_modules/left/index.js", size: 5000)
         try put("web/node_modules/.package-lock.json", #"{"lockfileVersion":3,"packages":{"node_modules/left":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","integrity":"sha512-x"}}}"#)
+        Originals.shared.remember("sha512-x", snapshot(box + "/web/node_modules/left"))
         return box + "/web/node_modules"
     }
+    func testEveryFileIsComparedWithThePublishedPackage() throws {
+        // A real archive in a real npm cache, with one path too long for the classic tar header.
+        let long = "deep/" + String(repeating: "folder-with-a-long-name/", count: 9) + "file.js"
+        try put("src/package/package.json", #"{"name":"left","version":"1.0.0"}"#); try put("src/package/index.js", "original"); try put("src/package/" + long, "deep")
+        XCTAssertTrue(Shell.run("/usr/bin/tar", ["-czf", box + "/left.tgz", "-C", box + "/src", "package"]).ok)
+        let gz = try Data(contentsOf: URL(fileURLWithPath: box + "/left.tgz")), sum = Data(SHA512.hash(data: gz)), hex = sum.map { String(format: "%02x", $0) }.joined()
+        let slot = "nohome/.npm/_cacache/content-v2/sha512/\(hex.prefix(2))/\(hex.dropFirst(2).prefix(2))/\(hex.dropFirst(4))"
+        try put(slot); try gz.write(to: URL(fileURLWithPath: box + "/" + slot))
+        let e = "\"node_modules/left\":{\"version\":\"1.0.0\",\"resolved\":\"https://registry.npmjs.org/left/-/left-1.0.0.tgz\",\"integrity\":\"sha512-\(sum.base64EncodedString())\"}"
+        try put("web/package.json", #"{"name":"web","dependencies":{"left":"1.0.0"}}"#)
+        try put("web/package-lock.json", "{\"lockfileVersion\":3,\"packages\":{\"\":{\"name\":\"web\",\"dependencies\":{\"left\":\"1.0.0\"}},\(e)}}")
+        try FileManager.default.createDirectory(atPath: box + "/web/node_modules", withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: box + "/src/package", toPath: box + "/web/node_modules/left")
+        try put("web/node_modules/.package-lock.json", "{\"packages\":{\(e)}}")
+        let nm = box + "/web/node_modules"
+        XCTAssertEqual(rules().recheck(nm)?.tier, .safe, "\(rules().recheck(nm)?.cautions ?? [])")
+        for f in ["index.js", long, "extra.txt"] {
+            let old = FS.text(nm + "/left/" + f)
+            try put("web/node_modules/left/" + f, "0riginal"); XCTAssertEqual(rules().recheck(nm)?.tier, .review, f)
+            if let old { try put("web/node_modules/left/" + f, old) } else { try FileManager.default.removeItem(atPath: nm + "/left/" + f) }
+        }
+        XCTAssertEqual(rules().recheck(nm)?.tier, .safe)
+        // Without the original there is no proof, and the app offers to fetch it.
+        let other = "\"node_modules/left\":{\"version\":\"1.0.0\",\"resolved\":\"https://registry.npmjs.org/left/-/left-1.0.0.tgz\",\"integrity\":\"sha512-\(Data(repeating: 1, count: 64).base64EncodedString())\"}"
+        for p in ["web/package-lock.json", "web/node_modules/.package-lock.json"] { try put(p, FS.text(box + "/" + p)!.replacingOccurrences(of: e, with: other)) }
+        let s = rules().recheck(nm); XCTAssertEqual(s?.tier, .review); XCTAssertEqual(s?.missingOriginals.count, 1)
+    }
+    func testArchiveWithWrongChecksumIsNoOriginal() { XCTAssertFalse(Originals.fits(Data("x".utf8), "sha512-AAAA")); XCTAssertFalse(Originals.fits(Data("x".utf8), "")); XCTAssertNil(Originals.unpack(Data("not an archive".utf8))) }
     func testNodeModulesSafeOnlyWithLockfile() throws {
         let nm = try node()
         let s = try XCTUnwrap(rules().recheck(nm)); XCTAssertEqual(s.tier, .safe, "\(s.cautions)")
@@ -276,4 +306,11 @@ final class DiskCoreTests: XCTestCase {
         git(["tag", "-a", "v1", "-m", "x"], w)
         XCTAssertThrowsError(try remover.trimGit(w, bytes: 0))
     }
+}
+
+/// Checksums of a fixture folder as it is now, to stand in for a published package.
+func snapshot(_ dir: String) -> Originals.Files {
+    var out: Originals.Files = [:]
+    for p in (try? FileManager.default.subpathsOfDirectory(atPath: dir)) ?? [] where FS.isFile(dir + "/" + p) { out[p] = Originals.sha256(dir + "/" + p) }
+    return out
 }

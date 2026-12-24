@@ -51,6 +51,7 @@ final class ValidatorTests: XCTestCase {
         try put(d + "/node_modules/left/package.json", #"{"name":"left","version":"1.0.0"}"#, age: 7200)
         try put(d + "/node_modules/left/index.js", "orig", age: 7200)
         try put(d + "/node_modules/.package-lock.json", #"{"lockfileVersion":3,"packages":{\#(e)}}"#, age: 7200)
+        Originals.shared.remember("sha512-x", snapshot(box + "/" + d + "/node_modules/left"))
         return box + "/" + d + "/node_modules"
     }
     func testNodeEditedMinutesAfterInstall() throws {

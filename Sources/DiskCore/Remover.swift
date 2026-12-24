@@ -143,9 +143,13 @@ public final class Remover: @unchecked Sendable {
     public let support: URL
     private var items: [Removed] = []
 
-    public init(support: URL? = nil) {
-        let dir = support ?? ProcessInfo.processInfo.environment["DISKSPACER_SUPPORT"].map { URL(fileURLWithPath: $0) }
+    public static var supportFolder: URL {
+        ProcessInfo.processInfo.environment["DISKSPACER_SUPPORT"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("diskSpacer")
+    }
+
+    public init(support: URL? = nil) {
+        let dir = support ?? Self.supportFolder
         self.support = dir
         file = dir.appendingPathComponent("removed.json")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -192,7 +196,7 @@ public final class Remover: @unchecked Sendable {
         guard let t = result?.path else { throw Failure(text: "Moved to the Trash, but macOS did not say where.") }
         let r = Removed(original: path, trashed: t, inode: id.inode, device: id.device, bytes: bytes, reclaim: reclaim, date: Date(), label: label, restore: restore)
         do { try change { $0.insert(r, at: 0) } } catch {
-            if renamex_np(t, path, UInt32(RENAME_EXCL)) == 0 { throw Failure(text: "Its removal could not be recorded, so it was put back.") }
+            if Self.moveBack(t, path) { throw Failure(text: "Its removal could not be recorded, so it was put back.") }
             throw Failure(text: "It is in the Trash, but this could not be recorded. Use Put Back in Finder if you need it.")
         }
         return r
@@ -239,6 +243,25 @@ public final class Remover: @unchecked Sendable {
         return id.inode == r.inode && id.device == r.device
     }
 
+    /// Moves without ever overwriting, even if something appears there this very moment.
+    static func moveBack(_ from: String, _ to: String) -> Bool {
+        if renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 { return true }
+        guard errno == ENOTSUP, let s = FS.info(from) else { return false }
+        // exFAT and similar drives cannot do that. Claim the name with something empty, then move over it.
+        if s.st_mode & S_IFMT == S_IFDIR {
+            guard mkdir(to, 0o700) == 0 else { return false }
+            if rename(from, to) == 0 { return true }
+            let e = errno; rmdir(to); errno = e
+        } else {
+            let fd = open(to, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            guard fd >= 0 else { return false }
+            close(fd)
+            if rename(from, to) == 0 { return true }
+            let e = errno; if FS.info(to)?.st_size == 0 { unlink(to) }; errno = e
+        }
+        return false
+    }
+
     public func putBack(_ r: Removed) throws {
         guard isStillThere(r) else { update(r.id, .missing); throw Failure(text: "It is no longer in the Trash.") }
         if r.isTrimmedGit {
@@ -254,8 +277,7 @@ public final class Remover: @unchecked Sendable {
         } else {
             guard !FS.exists(r.original) else { throw Failure(text: "Something new is already at \(FS.tilde(r.original)).") }
             try FileManager.default.createDirectory(atPath: FS.parent(r.original), withIntermediateDirectories: true)
-            // RENAME_EXCL: never overwrite, even if something appears this very moment.
-            guard renamex_np(r.trashed, r.original, UInt32(RENAME_EXCL)) == 0 else { throw Failure(text: "Could not move it back: \(String(cString: strerror(errno)))") }
+            guard Self.moveBack(r.trashed, r.original) else { throw Failure(text: "Could not move it back: \(String(cString: strerror(errno)))") }
         }
         update(r.id, .putBack)
     }

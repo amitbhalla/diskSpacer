@@ -102,6 +102,10 @@ struct Volume {
     var notice: Notice?
     var busyRepo: String?
     var writingRequirements: String?
+    /// Folders whose packages are being compared with their originals, and how far the downloads are.
+    var comparing: Set<String> = []
+    var compared = 0
+    var toCompare = 0
 
     struct FolderFacts: Sendable { var alloc: Int64 = 0, files = 0, folders = 0, clearable: Int64 = 0, kinds = KindTotals(), latest: Int32 = 0 }
     struct Notice: Identifiable { let id = UUID(); let title: String; let text: String }
@@ -476,6 +480,25 @@ struct Volume {
                 touch()
             case .failure(let e): notice = Notice(title: "No file was created", text: e.localizedDescription)
             }
+        }
+    }
+
+    /// Downloads the originals that npm no longer keeps and judges the folders again.
+    func compareOriginals(_ list: [Suggestion]) {
+        guard comparing.isEmpty, let ses = session else { return }
+        let ids = list.map(\.id), wanted = Array(Set(list.flatMap(\.missingOriginals)))
+        guard !wanted.isEmpty else { return }
+        comparing = Set(ids); compared = 0; toCompare = wanted.count
+        Task {
+            let failed = await Originals.shared.fetch(wanted) { n in Task { @MainActor [weak self] in self?.compared = n } }
+            let now = await Task.detached { ses.reevaluate(ids) }.value
+            comparing = []
+            let safe = now.filter { $0.tier == .safe }.count
+            var text = safe == 0 ? "" : "\(plural(safe, "item")) proven and moved to “Safe to remove”."
+            if failed > 0 { text += " \(plural(failed, "package")) could not be downloaded. Check your internet connection; a package may also have been withdrawn." }
+            else if safe < ids.count { text += " \(plural(ids.count - safe, "item")) stayed under “Your call”. Click one to see why." }
+            notice = Notice(title: "Comparison finished", text: text.trimmingCharacters(in: .whitespaces))
+            touch()
         }
     }
 

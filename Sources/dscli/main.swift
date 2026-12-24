@@ -7,6 +7,7 @@ func fail(_ m: String) -> Never { FileHandle.standardError.write(Data((m + "\n")
 guard let cmd = args.first else { fail("""
 dscli scan <folder>             totals by kind
 dscli suggest <folder>          what can be cleared, with every check
+dscli prove <folder>            download package originals from npm and compare every file
 dscli guard <path>              would the hard limits allow removal?
 dscli assess <path>             warnings shown before a manual removal
 dscli requirements <venv>       write a requirements file next to a Python environment
@@ -37,6 +38,12 @@ case "suggest":
             if let c = x.command { print("    $ \(c)") }
         }
     }
+case "prove": // downloads package originals from the npm registry and judges the folders again
+    let s = session(paths[0]), open = s.suggestions(minimum: 0).filter { !$0.missingOriginals.isEmpty }, wanted = open.flatMap(\.missingOriginals)
+    print("\(open.count) folders need \(Set(wanted).count) packages")
+    let failed = await Originals.shared.fetch(wanted)
+    print("could not download: \(failed)")
+    for x in s.reevaluate(open.map(\.id)) { print(x.tier.rawValue, x.location, x.cautions) }
 case "guard": print(Guardrail.blockReason(paths[0]).map { "BLOCKED: \($0)" } ?? "allowed")
 case "assess":
     let s = session(paths[0])

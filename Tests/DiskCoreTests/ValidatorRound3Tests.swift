@@ -7,6 +7,7 @@ extension ValidatorTests {
     private func reinstalled(_ originals: Int, _ change: (String) throws -> Void) throws -> String {
         let nm = try node()
         for i in 2..<max(originals, 2) { try put("web/node_modules/left/o\(i).js", "orig", age: 7200) }
+        Originals.shared.remember("sha512-x", snapshot(nm + "/left"))
         for d in ["/left", ""] { try stamp(nm + d, 7200) }
         try change(nm); try stamp(nm + "/.package-lock.json", 60); return nm
     }
@@ -23,17 +24,17 @@ extension ValidatorTests {
         notSafe(try reinstalled(3) { nm in for i in 0..<10 { try self.put("web/node_modules/left/photos/wedding\(i).jpg", "mine", age: 9_000_000) } }, "10 own old photos moved into a 3-file package, then a second install")
     }
     func testR3WorkspaceChildWithRecord() throws {
-        let e = #""packages/a/node_modules/left":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz"}"#
+        let e = #""packages/a/node_modules/left":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","integrity":"sha512-w"}"#
         try put("mono/package.json", #"{"name":"mono","workspaces":["packages/*"]}"#); try put("mono/package-lock.json", "{\"packages\":{\"\":{\"name\":\"mono\"},\"packages/a\":{\"name\":\"a\",\"dependencies\":{\"left\":\"1.0.0\"}},\(e)}}")
         try put("mono/packages/a/package.json", #"{"name":"a","dependencies":{"left":"1.0.0"}}"#); try put("mono/packages/a/node_modules/left/package.json", "{}", age: 7200)
         try put("mono/packages/a/node_modules/left/index.js", "x", size: 9000, age: 7200); try put("mono/node_modules/.package-lock.json", "{\"packages\":{\(e)}}")
-        let nm = box + "/mono/packages/a/node_modules"; isSafe(nm)
+        let nm = box + "/mono/packages/a/node_modules"; Originals.shared.remember("sha512-w", snapshot(nm + "/left")); isSafe(nm)
         try put("mono/packages/a/node_modules/mylib/index.js", "mine", age: 7200); notSafe(nm, "stranger in a workspace child"); try FileManager.default.removeItem(atPath: nm + "/mylib")
         try put("mono/packages/a/package.json", #"{"name":"a","dependencies":{"left":"2.0.0"}}"#); notSafe(nm, "workspace child package.json out of step with the lockfile; npm ci stops")
     }
     func testR3NpxStranger() throws {
-        let d = "home/.npm/_npx/0123456789abcdef", e = #"{"packages":{"node_modules/left":{"version":"1.0.0"}}}"#
-        try put(d + "/package.json", "{}"); try put(d + "/node_modules/left/index.js", size: 9000, age: 7200); try put(d + "/node_modules/.package-lock.json", e); isSafe(home + "/.npm/_npx")
+        let d = "home/.npm/_npx/0123456789abcdef", e = #"{"packages":{"node_modules/left":{"version":"1.0.0","integrity":"sha512-n"}}}"#
+        try put(d + "/package.json", "{}"); try put(d + "/node_modules/left/index.js", size: 9000, age: 7200); try put(d + "/node_modules/.package-lock.json", e); Originals.shared.remember("sha512-n", snapshot(box + "/" + d + "/node_modules/left")); isSafe(home + "/.npm/_npx")
         try put(d + "/node_modules/mine/a.js", "mine"); notSafe(home + "/.npm/_npx", "own package in _npx")
     }
     // MARK: Python
@@ -118,7 +119,6 @@ extension ValidatorTests {
     }
     // MARK: round 4
     func testR4NodeWholePackageReplaced() throws {
-        XCTExpectFailure("Known limit, named in the README: a package replaced as a whole looks like a fresh install")
         notSafe(try reinstalled(3) { nm in for f in ["package.json", "index.js", "o2.js"] { try self.put("web/node_modules/left/" + f, "my fork"); try self.stamp(nm + "/left/" + f, 3600) } }, "whole package replaced by an own fork, then a second install")
     }
     func testR4NodeCleanSecondInstallStaysSafe() throws { isSafe(try reinstalled(5) { _ in }) }

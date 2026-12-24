@@ -42,6 +42,8 @@ public struct Suggestion: Identifiable, Sendable {
     public var action: Action = .trash
     /// Set for Python environments: the folder whose requirements file could be generated.
     public var canWriteRequirements = false
+    /// Package archives that are needed to prove every file, but are not on this Mac.
+    public var missingOriginals: [Original] = []
     /// Weak guesses are hidden when a stronger suggestion covers the same place.
     public var weak = false
 
